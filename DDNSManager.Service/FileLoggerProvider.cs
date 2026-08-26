@@ -79,7 +79,7 @@ namespace DDNSManager.Service
                     streamWriter.WriteLine(logRecord);
                 }
             }
-            catch  (Exception ex)
+            catch (Exception ex)
             {
                 Console.WriteLine($"Unhandled exception in FileLogger: \n{ex}");
             }

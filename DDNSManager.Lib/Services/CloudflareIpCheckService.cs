@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 
 namespace DDNSManager.Lib.Services;
+
 public partial class CloudflareIpCheckService : IIPCheckService
 {
     public const string Endpoint = "https://cloudflare.com/cdn-cgi/trace";
@@ -56,7 +57,7 @@ public partial class CloudflareIpCheckService : IIPCheckService
                 {
                     if (TryGetIp(line, out string? ip))
                     {
-                        if(_logger.IsEnabled(LogLevel.Debug))
+                        if (_logger.IsEnabled(LogLevel.Debug))
                         {
                             _logger.LogDebug("Retrieved current IP from Cloudflare: {IP}", ip);
                         }

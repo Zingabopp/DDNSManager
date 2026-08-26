@@ -1,6 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿namespace DDNSManager.Lib.Services;
 
-namespace DDNSManager.Lib.Services;
 public interface IIPCheckService
 {
     string ServiceName { get; }

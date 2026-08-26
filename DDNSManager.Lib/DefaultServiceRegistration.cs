@@ -1,8 +1,6 @@
 ﻿using DDNSManager.Lib.Configuration;
-using DDNSManager.Lib.DomainServiceConfiguration;
 using DDNSManager.Lib.DomainServices;
-using DDNSManager.Lib.Services;
-using Microsoft.Extensions.Caching.Memory;
+using DDNSManager.Lib.DomainServices.Cloudflare;
 using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -18,7 +16,6 @@ public static class DefaultServiceRegistration
     /// </summary>
     internal static readonly Dictionary<string, Type> settingsTypeMap = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase)
         {
-            { GoogleDnsService.ServiceId, typeof(GoogleDnsSettings) },
             { CloudflareDnsService.ServiceId, typeof(CloudflareDnsSettings) }
         };
 
@@ -28,7 +25,6 @@ public static class DefaultServiceRegistration
     internal static readonly Dictionary<string, Func<IServiceProvider, IServiceSettings, IDDNSService>> serviceFactories
         = new Dictionary<string, Func<IServiceProvider, IServiceSettings, IDDNSService>>()
         {
-            { GoogleDnsService.ServiceId, (p, s) => ActivatorUtilities.CreateInstance<GoogleDnsService>(p, (GoogleDnsSettings)s) },
             { CloudflareDnsService.ServiceId, (p, s) => ActivatorUtilities.CreateInstance<CloudflareDnsService>(p, (CloudflareDnsSettings)s) }
         };
 
@@ -38,7 +34,6 @@ public static class DefaultServiceRegistration
     internal static readonly Dictionary<string, Func<IServiceSettings>> serviceSettingsFactories
         = new Dictionary<string, Func<IServiceSettings>>()
         {
-            { GoogleDnsService.ServiceId, () => new GoogleDnsSettings() },
             { CloudflareDnsService.ServiceId, () => new CloudflareDnsSettings() }
 
         };

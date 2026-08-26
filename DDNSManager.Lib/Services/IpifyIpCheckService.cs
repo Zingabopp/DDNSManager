@@ -1,8 +1,8 @@
 ﻿using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.Text.RegularExpressions;
 
 namespace DDNSManager.Lib.Services;
+
 public partial class IpifyIpCheckService : IIPCheckService
 {
     public const string Endpoint = "https://api.ipify.org/";

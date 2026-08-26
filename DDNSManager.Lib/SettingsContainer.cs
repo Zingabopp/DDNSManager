@@ -1,6 +1,7 @@
-﻿using DDNSManager.Lib.Configuration;
+﻿using DDNSManager.Lib.DomainServices;
 
 namespace DDNSManager.Lib;
+
 public class SettingsContainer
 {
     public IServiceSettings? Settings { get; private set; }

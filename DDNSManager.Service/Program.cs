@@ -93,7 +93,10 @@ public class Program
             if (File.Exists(settingsPath))
             {
                 ManagerSettings settings = new ManagerSettings() { SettingsPath = settingsPath };
-                logger.LogDebug("Read settings file from '{SettingsPath}' with {EnabledProfiles} enabled profiles.", settingsPath, settings.EnabledProfiles);
+                if (logger.IsEnabled(LogLevel.Debug))
+                {
+                    logger.LogDebug("Read settings file from '{SettingsPath}' with {EnabledProfiles} enabled profiles.", settingsPath, settings.EnabledProfiles);
+                }
                 return settings;
             }
             else if (Directory.Exists(directoryName))

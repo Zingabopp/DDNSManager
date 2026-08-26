@@ -2,6 +2,7 @@
 using System;
 
 namespace DDNSManager.Tests;
+
 public class ConsoleLogger : ILogger
 {
     public LogLevel MinimumLogLevel { get; set; } = LogLevel.Debug;

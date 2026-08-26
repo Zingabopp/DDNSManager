@@ -1,7 +1,6 @@
 ﻿
 
 using DDNSManager.Lib;
-using DDNSManager.Lib.DomainServiceConfiguration;
 using DDNSManager.Lib.DomainServices;
 using DDNSManager.Lib.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;

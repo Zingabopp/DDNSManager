@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace DDNSManager.Tests.Services;
+
 [TestClass]
 public class IIPCheckServiceTests
 {

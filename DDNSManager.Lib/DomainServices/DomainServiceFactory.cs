@@ -1,8 +1,7 @@
-﻿using DDNSManager.Lib.Configuration;
-using DDNSManager.Lib.Services;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 
 namespace DDNSManager.Lib.DomainServices;
+
 public class DomainServiceFactory
 {
     private readonly IServiceProvider _serviceProvider;

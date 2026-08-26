@@ -1,4 +1,4 @@
-﻿using DDNSManager.Lib.Configuration;
+﻿using DDNSManager.Lib.DomainServices;
 
 namespace DDNSManager.Tests.Configuration
 {

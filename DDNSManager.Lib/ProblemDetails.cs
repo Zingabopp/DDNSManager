@@ -1,5 +1,6 @@
 ﻿
 namespace DDNSManager.Lib;
+
 public class ProblemDetails
 {
     public string? Title { get; set; }
