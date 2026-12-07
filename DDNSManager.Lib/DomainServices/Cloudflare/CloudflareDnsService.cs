@@ -1,10 +1,9 @@
-﻿using DDNSManager.Lib.DomainServices.Responses.Cloudflare;
+﻿﻿using DDNSManager.Lib.DomainServices.Responses.Cloudflare;
 using DDNSManager.Lib.Services;
 using Microsoft.Extensions.Caching.Memory;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http.Json;
-using System.Runtime.Serialization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -18,9 +17,9 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
         PropertyNameCaseInsensitive = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
-    //private const string GetRecordsCacheId = "Cf_GetRecords";
     private const string ExternalIpCacheId = "ExternalIpCacheId";
     private const string BaseUrl = "https://api.cloudflare.com/client/v4/";
+    private const string RecordType = "A";
     public const string ServiceId = "CloudflareDns";
     private readonly HttpClient _httpClient;
     private readonly IMemoryCache? _memoryCache;
@@ -30,7 +29,7 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
 
     private string GetRecordsCacheId()
     {
-        return $"Cf_GetRecords_{ServiceSettings.ZoneId}";
+        return $"Cf_GetRecords_{ServiceSettings.ZoneId}_{ServiceSettings.Hostname}";
     }
 
     public CloudflareDnsSettings ServiceSettings { get; set; }
@@ -55,10 +54,11 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
 
     public async Task<DomainMatchResult> CheckDomainAsync(CancellationToken cancellationToken = default)
     {
-        string? expectedIp = await GetDomainIpAsync(cancellationToken);
         string hostname = ServiceSettings.Hostname ?? throw new InvalidOperationException("No hostname specified in settings.");
-        List<CloudflareRecord> currentRecords = await GetRecordsAsync(cancellationToken);
-        CloudflareRecord? existing = currentRecords.FirstOrDefault(r => hostname.Equals(r.Name, StringComparison.OrdinalIgnoreCase));
+        string? expectedIp = await GetDomainIpAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(expectedIp))
+            return DomainMatchResult.Inconclusive;
+        CloudflareRecord? existing = await GetExistingRecordAsync(cancellationToken).ConfigureAwait(false);
         if (existing != null)
         {
             return existing.IP == expectedIp && existing.Proxied == ServiceSettings.Proxied
@@ -72,13 +72,12 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
 
     public async Task<IRequestResult> SendRequestAsync(CancellationToken cancellationToken = default)
     {
-        CloudflareDnsSettings settings = ServiceSettings;
         if (!ServiceSettings.IsValid())
             throw new InvalidOperationException("Settings are not valid.");
-        string hostname = settings.Hostname!;
-        List<CloudflareRecord> currentRecords = await GetRecordsAsync(cancellationToken);
-        CloudflareRecord? existingRecord = currentRecords.FirstOrDefault(r => hostname.Equals(r.Name, StringComparison.OrdinalIgnoreCase));
-        string? domainIp = await GetDomainIpAsync(cancellationToken);
+        string hostname = ServiceSettings.Hostname!;
+        string zoneId = ServiceSettings.ZoneId;
+        CloudflareRecord? existingRecord = await GetExistingRecordAsync(cancellationToken).ConfigureAwait(false);
+        string? domainIp = await GetDomainIpAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(domainIp))
         {
             return new CloudflareDnsResponse("Failed: Unable to determine domain IP")
@@ -89,67 +88,89 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
         }
         CloudflareCreateRequest cfRequest = new CloudflareCreateRequest()
         {
-            Hostname = ServiceSettings.Hostname!,
+            Hostname = hostname,
             IP = domainIp,
-            RecordType = "A",
+            RecordType = RecordType,
             Proxied = ServiceSettings.Proxied
         };
-        Uri uri;
-        HttpRequestMessage request;
-        if (existingRecord != null)
-        {
-            uri = GetUpdateRecordUri(ServiceSettings.ZoneId, existingRecord.Id);
-            request = CreateRequestMessage(HttpMethod.Put, uri);
-        }
-        else
-        {
-            uri = GetCreateRecordUri(ServiceSettings.ZoneId);
-            request = CreateRequestMessage(HttpMethod.Post, uri);
 
-        }
-
+        // PATCH only changes the fields sent, so the record's TTL, comment and tags are kept.
+        // PUT would overwrite the whole record and reset them.
+        using HttpRequestMessage request = existingRecord != null
+            ? CreateRequestMessage(HttpMethod.Patch, GetRecordUri(zoneId, existingRecord.Id))
+            : CreateRequestMessage(HttpMethod.Post, GetRecordsUri(zoneId));
         request.Content = JsonContent.Create(cfRequest);
-        HttpResponseMessage rawResponse = await _httpClient.SendAsync(request, cancellationToken);
+
+        using HttpResponseMessage rawResponse = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        string json = await rawResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        // The record changed (or may have), so the cached copy is stale either way.
+        _memoryCache?.Remove(GetRecordsCacheId());
+        CloudflareResult? response = TryDeserialize<CloudflareResult>(json);
         if (rawResponse.IsSuccessStatusCode)
         {
-            string json = await rawResponse.Content.ReadAsStringAsync(cancellationToken);
-            CloudflareResult? response = JsonSerializer.Deserialize<CloudflareResult>(json, JsonSerializerOptions);
             return new CloudflareDnsResponse(response, json);
         }
         else
         {
-            return new CloudflareDnsResponse("Failed")
+            return new CloudflareDnsResponse(json)
             {
                 Status = ResultStatus.Faulted,
-                Message = $"Response indicated failure: {rawResponse.StatusCode} - {rawResponse.ReasonPhrase}"
+                Message = $"Response indicated failure: {DescribeFailure(rawResponse, response?.Errors)}"
             };
         }
     }
 
+    /// <summary>
+    /// Gets the A records in the zone whose name is exactly <see cref="CloudflareDnsSettings.Hostname"/>.
+    /// </summary>
+    /// <exception cref="HttpRequestException">The Cloudflare API returned an error.</exception>
     public async Task<List<CloudflareRecord>> GetRecordsAsync(CancellationToken cancellationToken = default)
     {
+        string hostname = ServiceSettings.Hostname ?? throw new InvalidOperationException("No hostname specified in settings.");
+        string cacheId = GetRecordsCacheId();
         if (_memoryCache != null
-            && _memoryCache.TryGetValue(GetRecordsCacheId(), out object? value)
-            && value is List<CloudflareRecord> records)
+            && _memoryCache.TryGetValue(cacheId, out object? value)
+            && value is List<CloudflareRecord> cachedRecords)
         {
-            return records;
+            return cachedRecords;
         }
-        Uri uri = GetRecordsUri(ServiceSettings.ZoneId);
-        HttpRequestMessage request = CreateRequestMessage(HttpMethod.Get, uri);
+        // Filtering by type and name on the server avoids paging: an unfiltered list only returns the first 100 records.
+        Uri uri = GetRecordsUri(ServiceSettings.ZoneId, RecordType, hostname);
+        using HttpRequestMessage request = CreateRequestMessage(HttpMethod.Get, uri);
         using HttpResponseMessage rawResponse = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        CloudflareGetRecordsResponse? response = 
-            await rawResponse.Content.ReadFromJsonAsync<CloudflareGetRecordsResponse>(JsonSerializerOptions, cancellationToken)
-            ?? throw new SerializationException("Could not deserialize response");
-        records = response.Result;
-        _memoryCache?.Set(GetRecordsCacheId(), records, TimeSpan.FromMinutes(5));
+        string json = await rawResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        CloudflareGetRecordsResponse? response = TryDeserialize<CloudflareGetRecordsResponse>(json);
+        if (!rawResponse.IsSuccessStatusCode || response == null || !response.Success || response.Result == null)
+        {
+            throw new HttpRequestException(
+                $"Cloudflare record lookup for '{hostname}' failed: {DescribeFailure(rawResponse, response?.Errors)}",
+                null, rawResponse.StatusCode);
+        }
+        // Filter again locally so a record of another type with the same name can never be picked.
+        List<CloudflareRecord> records = response.Result
+            .Where(r => RecordType.Equals(r.Type, StringComparison.OrdinalIgnoreCase)
+                     && hostname.Equals(r.Name, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        _memoryCache?.Set(cacheId, records, TimeSpan.FromMinutes(5));
         return records;
+    }
+
+    private async Task<CloudflareRecord?> GetExistingRecordAsync(CancellationToken cancellationToken)
+    {
+        List<CloudflareRecord> records = await GetRecordsAsync(cancellationToken).ConfigureAwait(false);
+        if (records.Count > 1)
+        {
+            _logger.LogWarning("Found {Count} A records for '{Hostname}'; only record {RecordId} will be updated.",
+                records.Count, ServiceSettings.Hostname, records[0].Id);
+        }
+        return records.FirstOrDefault();
     }
 
     private async ValueTask<string?> GetDomainIpAsync(CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(ServiceSettings.IP))
         {
-            return await GetExternalIpAsync(cancellationToken);
+            return await GetExternalIpAsync(cancellationToken).ConfigureAwait(false);
         }
         return ServiceSettings.IP;
     }
@@ -168,7 +189,7 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
             Result<string, ProblemDetails> ipResult = await _iPCheckService.GetCurrentIPAsync(cancellationToken).ConfigureAwait(false);
             if (ipResult.IsError)
             {
-                _logger.LogError("No expected IP was specified and failed to retrieve current IP address.");
+                _logger.LogError("No expected IP was specified and failed to retrieve current IP address: {Problem}", ipResult.Error);
                 return null;
             }
             string ip = ipResult.Value;
@@ -184,23 +205,48 @@ public class CloudflareDnsService : IDDNSService<CloudflareDnsSettings>
     private HttpRequestMessage CreateRequestMessage(HttpMethod method, Uri uri)
     {
         HttpRequestMessage request = new HttpRequestMessage(method, uri);
-        request.Headers.Add("X-Auth-Email", ServiceSettings.Email);
-        request.Headers.Add("X-Auth-Key", ServiceSettings.ApiKey);
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", ServiceSettings.ApiKey);
+        //request.Headers.Add("X-Auth-Email", ServiceSettings.Email);
+        //request.Headers.Add("X-Auth-Key", ServiceSettings.ApiKey);
         return request;
+    }
+
+    private static T? TryDeserialize<T>(string json) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, JsonSerializerOptions);
+        }
+        catch (JsonException)
+        {
+            // Not a Cloudflare JSON body (e.g. an HTML error page from a proxy).
+            return null;
+        }
+    }
+
+    private static string DescribeFailure(HttpResponseMessage response, ICollection<CloudflareMessage>? errors)
+    {
+        string status = $"{(int)response.StatusCode} {response.ReasonPhrase}";
+        CloudflareMessage? error = errors?.FirstOrDefault();
+        return error == null ? status : $"{status} - {error.Code}: {error.Message}";
     }
 
     private static Uri GetRecordsUri(string zoneId)
     {
-        return new Uri($"{BaseUrl}zones/{zoneId}/dns_records");
+        return new Uri($"{BaseUrl}zones/{Uri.EscapeDataString(zoneId)}/dns_records");
     }
 
-    private static Uri GetUpdateRecordUri(string zoneId, string recordId)
+    private static Uri GetRecordsUri(string zoneId, string recordType, string hostname)
     {
-        return new Uri($"{BaseUrl}zones/{zoneId}/dns_records/{recordId}");
+        return new Uri($"{BaseUrl}zones/{Uri.EscapeDataString(zoneId)}/dns_records"
+            + $"?type={Uri.EscapeDataString(recordType)}&name={Uri.EscapeDataString(hostname)}");
     }
-    private static Uri GetCreateRecordUri(string zoneId)
+
+    private static Uri GetRecordUri(string zoneId, string recordId)
     {
-        return new Uri($"{BaseUrl}zones/{zoneId}/dns_records");
+        return new Uri($"{BaseUrl}zones/{Uri.EscapeDataString(zoneId)}/dns_records/{Uri.EscapeDataString(recordId)}");
     }
 }
 
@@ -228,7 +274,7 @@ public sealed class CloudflareDnsResponse : IRequestResult
         else
         {
             Status = result.Success ? ResultStatus.Completed : ResultStatus.Faulted;
-            if (result.Errors.Count > 0)
+            if (result.Errors is { Count: > 0 })
             {
                 Message = result.Errors.First().Message;
             }

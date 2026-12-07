@@ -13,6 +13,9 @@ public static partial class Utilities
     public static readonly JsonSerializerOptions DefaultJsonOptions = new JsonSerializerOptions()
     {
         WriteIndented = true,
+        // The config file is edited by hand, so tolerate comments and trailing commas.
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
     };
     public static string BuildQuery(params KeyValuePair<string, string?>[] pairs)
     {

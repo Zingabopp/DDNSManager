@@ -21,7 +21,8 @@ public class CloudflareDnsServiceTests
         {
             Email = "",
             ApiKey = "",
-            ZoneId = ""
+            ZoneId = "",
+            Hostname = ""
         };
     }
     private static HttpClient HttpClient => new HttpClient();
@@ -40,6 +41,7 @@ public class CloudflareDnsServiceTests
         catch (Exception ex)
         {
             Console.WriteLine(ex.ToString());
+            Assert.Fail("Exception thrown: " + ex.Message);
         }
     }
 

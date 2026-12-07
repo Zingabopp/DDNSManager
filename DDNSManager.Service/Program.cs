@@ -48,15 +48,14 @@ public class Program
             .Build();
         try
         {
+            // Environment.ExitCode is left as set during the run (the Worker sets it to 1 on a fatal error),
+            // so a failure ends the process with a non-zero code and the service manager can restart it.
             await host.RunAsync();
-            Environment.Exit(0);
         }
         catch (Exception ex)
         {
-            if (Environment.ExitCode != 0)
-                return;
-            else
-                Console.WriteLine(ex);
+            Console.Error.WriteLine(ex);
+            Environment.ExitCode = 1;
         }
     }
 
